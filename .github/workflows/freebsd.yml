@@ -3,16 +3,10 @@ name: FreeBSD package
 # Builds Telegram Desktop's newest stable release as a FreeBSD 15 amd64 package, cross-compiled
 # on Linux. The source comes from github.com/telegramdesktop/tdesktop, not from this fork.
 #
-# Once a day, a build starts if there is a stable release that was not built yet. A push that
-# changes freebsd/ or this file also builds, and so does Run workflow. The package is a workflow
+# Not in use: a build starts only by hand, with Run workflow. The package is a workflow
 # artifact. It is published as a release only while PUBLISH_RELEASES below is "true" and the
 # repository has its own Telegram API ID in the secrets TDESKTOP_API_ID and TDESKTOP_API_HASH.
 on:
-  push:
-    branches: [dev]
-    paths: ["freebsd/**", "!freebsd/README.md", ".github/workflows/freebsd.yml"]
-  schedule:
-    - cron: "11 5 * * *"
   workflow_dispatch:
     inputs:
       version:

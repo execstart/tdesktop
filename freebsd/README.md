@@ -4,6 +4,8 @@ An unofficial FreeBSD 15 amd64 package of [Telegram Desktop](https://github.com/
 
 FreeBSD also has its own package, `telegram-desktop` from the port `net-im/telegram-desktop`. This one exists for versions that the port does not have yet.
 
+**Not in use:** no package has been built here, and nothing is built automatically. A build starts only by hand.
+
 ## Install
 
 FreeBSD 15.1 or newer is required, with the `latest` package repository. The default one, `quarterly`, lacks the library `libtde2e` and has an older Qt. As root:
@@ -50,8 +52,6 @@ The source is taken from Telegram's release, so the copy of it in this repositor
 
 | Trigger | Result |
 |---|---|
-| Every day | A build when Telegram has a stable release that was not built yet |
-| A change in `freebsd/` or the workflow | A build of the newest stable release |
 | **Run workflow** in the Actions tab | A build of the newest stable release, or of the one entered |
 
 The package is attached to the run as an artifact, kept for 14 days. It is also published as a release only while `PUBLISH_RELEASES` in the workflow is `"true"` and both secrets below are set, and never twice for the same package version.
@@ -69,8 +69,6 @@ Without them, a build uses the ID that FreeBSD's port publishes. That is for try
 
 ## When a build fails
 
-A build that fails is tried again every day until it works.
-
 | Message | Fix |
 |---|---|
 | A patch does not fit | Telegram or its WebRTC changed the same lines: update `tdesktop-freebsd.patch` or `tg_owt-freebsd.patch` |
@@ -80,8 +78,6 @@ A build that fails is tried again every day until it works.
 | `base.txz` cannot be downloaded | FreeBSD retired that release: update `RELEASE` and `BASE_SHA256` in `sysroot.py`, and the version in `toolchain.cmake` and `build.sh` |
 
 Telegram uses private parts of Qt, so an installed package can stop starting after FreeBSD moves to a new Qt version. It then needs a rebuild: raise the version's number in `revisions`.
-
-GitHub turns off a scheduled workflow after 60 days without repository activity. **Enable workflow** in the Actions tab turns it on again.
 
 ## What the patches change
 
