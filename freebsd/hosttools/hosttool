@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for the FreeBSD build of a code generator: runs its Linux build.
+tools=$WORK/build-hosttools
+name=$(basename "$1"); shift
+case "$name" in
+    cppgir) exec env GI_GIR_PATH="$WORK/sysroot/usr/local/share/gir-1.0" "$tools/cppgir/cppgir" "$@" ;;
+    codegen_*|zxcvbn_*) [ ! -x "$tools/$name" ] || exec env QT_QPA_PLATFORM=offscreen "$tools/$name" "$@" ;;
+esac
+echo "error: no Linux build of $name, add it to freebsd/hosttools/CMakeLists.txt" >&2
+exit 127

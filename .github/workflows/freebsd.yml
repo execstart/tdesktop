@@ -1,0 +1,238 @@
+name: FreeBSD package
+
+# Builds Telegram Desktop's newest stable release as a FreeBSD 15 amd64 package, cross-compiled
+# on Linux. The source comes from github.com/telegramdesktop/tdesktop, not from this fork.
+#
+# Once a day, a build starts if there is a stable release that was not built yet. A push that
+# changes freebsd/ or this file also builds, and so does Run workflow. The package is a workflow
+# artifact. It is published as a release only while PUBLISH_RELEASES below is "true" and the
+# repository has its own Telegram API ID in the secrets TDESKTOP_API_ID and TDESKTOP_API_HASH.
+on:
+  push:
+    branches: [dev]
+    paths: ["freebsd/**", "!freebsd/README.md", ".github/workflows/freebsd.yml"]
+  schedule:
+    - cron: "11 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Telegram version, such as 7.5.4 (empty: the newest stable one)"
+        type: string
+        default: ""
+
+# Only the job that publishes may write, and it runs no code of Telegram's.
+permissions:
+  contents: read
+
+env:
+  PUBLISH_RELEASES: "false"
+
+defaults:
+  run:
+    shell: bash # with pipefail
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to see the artifacts of earlier builds
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      url: ${{ steps.v.outputs.url }}
+      sha256: ${{ steps.v.outputs.sha256 }}
+      pkgversion: ${{ steps.v.outputs.pkgversion }}
+      tag: ${{ steps.v.outputs.tag }}
+      artifact: ${{ steps.d.outputs.artifact }}
+      build: ${{ steps.d.outputs.build }}
+      publish: ${{ steps.d.outputs.publish }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: freebsd
+
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: freebsd/version.sh "$VERSION" | tee -a "$GITHUB_OUTPUT"
+
+      # An artifact exists only after a build that worked, also once its files have expired. So
+      # a version that fails is tried again every day, and stays red until it is fixed.
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKGVERSION: ${{ steps.v.outputs.pkgversion }}
+          TAG: ${{ steps.v.outputs.tag }}
+          NEWEST: ${{ steps.v.outputs.newest }}
+          OWN_ID: ${{ secrets.TDESKTOP_API_ID != '' && secrets.TDESKTOP_API_HASH != '' }}
+        run: |
+          artifact=telegram-desktop-$PKGVERSION-freebsd15-amd64
+          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$artifact&per_page=1" --jq '.total_count > 0')
+          released=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq "any(.[]; .ref == \"refs/tags/$TAG\")")
+          publish=false; build=true
+          if [ "$PUBLISH_RELEASES" = true ] && [ "$released" = false ] && [ "$NEWEST" = true ] && [ "$GITHUB_REF" = refs/heads/dev ]; then
+            if [ "$OWN_ID" = true ]; then publish=true; else
+              echo "::warning::not publishing: the secrets TDESKTOP_API_ID and TDESKTOP_API_HASH are not set"
+            fi
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$publish" = false ] && { [ "$built" = true ] || [ "$released" = true ]; }; then build=false; fi
+          echo "$PKGVERSION: built=$built released=$released own API ID=$OWN_ID -> build=$build publish=$publish" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "artifact=$artifact"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    # A standard runner: free for public repositories. The larger ones are billed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350 # GitHub stops a job after 6 hours
+    concurrency:
+      group: freebsd-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PKGVERSION: ${{ needs.check.outputs.pkgversion }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            freebsd
+            .github/workflows
+
+      - name: Make room
+        run: |
+          echo "WORK=$RUNNER_TEMP/work" >> "$GITHUB_ENV"
+          df -h / "$RUNNER_TEMP"
+          if [ "$(df --output=avail -BG "$RUNNER_TEMP" | tail -n 1 | tr -dc 0-9)" -lt 40 ]; then
+            # Parts of GitHub's image that nothing here uses.
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          fi
+          echo "start: $(df -h --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ') free" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-19 lld-19 llvm-19 cmake ninja-build nasm yasm \
+            pkg-config zstd libbsd-dev libarchive-dev libssl-dev zlib1g-dev libpng-dev libjpeg-dev libboost-dev libfmt-dev \
+            libglib2.0-dev libglib2.0-dev-bin gobject-introspection libgirepository1.0-dev libwayland-bin
+          rustup toolchain install stable --profile minimal --target x86_64-unknown-freebsd
+          rustup default stable
+
+      - name: Get Telegram's source and apply the FreeBSD port
+        env:
+          SOURCE_URL: ${{ needs.check.outputs.url }}
+          SOURCE_SHA256: ${{ needs.check.outputs.sha256 }}
+        run: freebsd/build.sh source
+
+      - name: Get FreeBSD's libraries
+        run: |
+          freebsd/sysroot.py "$WORK/sysroot" "$WORK/deps"
+          du -sh "$WORK/sysroot"
+
+      # FreeBSD's own package tool, which also runs on Linux.
+      - name: Build pkg
+        env:
+          PKG_COMMIT: 8725e85fbdb16aa58c7bae9989744c6f044ebb41 # 2.5.1, branch release-2.5
+        run: |
+          git init -q "$RUNNER_TEMP/pkg" && cd "$RUNNER_TEMP/pkg"
+          git fetch -q --depth 1 https://github.com/freebsd/pkg.git "$PKG_COMMIT"
+          git checkout -q --detach FETCH_HEAD
+          (./configure && make -j"$(nproc)") > "$RUNNER_TEMP/pkg.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/pkg.log"; exit 1; }
+          src/pkg -v
+
+      # Qt for Linux, in FreeBSD's version: its tools generate part of the source.
+      - id: qt
+        run: echo "key=host-qt-$(freebsd/build.sh qt-version)-${{ hashFiles('freebsd/build.sh') }}" | tee -a "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/work/host-qt
+          key: ${{ steps.qt.outputs.key }}
+      - name: Build Qt's tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: freebsd/build.sh host-qt
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/work/host-qt
+          key: ${{ steps.qt.outputs.key }}
+
+      - name: Build Telegram's code generators
+        run: freebsd/build.sh host-tools
+
+      - name: Compile the Rust libraries
+        run: freebsd/build.sh rust
+
+      - name: Compile WebRTC
+        run: freebsd/build.sh webrtc
+
+      - name: Compile Telegram
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: freebsd/build.sh telegram
+
+      - name: Make the package
+        env:
+          ABI: FreeBSD:15:amd64
+          OSVERSION: "1500000"
+        run: |
+          licenses=$WORK/stage/usr/local/share/licenses/telegram-desktop-$PKGVERSION
+          mkdir -p "$licenses" && cp "$WORK/tdesktop/LICENSE" "$WORK/tdesktop/LEGAL" "$licenses/"
+          PKG="$RUNNER_TEMP/pkg/src/pkg" DEPS_FILE="$WORK/deps" sh freebsd/make-pkg.sh "$WORK/stage" "$PKGVERSION" out
+          "$RUNNER_TEMP/pkg/src/pkg" info -d -l -F "out/telegram-desktop-$PKGVERSION.pkg"
+          # The exact source and the build files, which the GPL asks to be offered with the package.
+          tar -cf - --exclude=.git --transform "s|^\./|telegram-desktop-$PKGVERSION/|" \
+            -C "$WORK" ./tdesktop ./tg_owt ./rust -C "$GITHUB_WORKSPACE" ./freebsd ./.github/workflows/freebsd.yml \
+            | zstd -q -T0 -10 -o "out/telegram-desktop-$PKGVERSION-source.tar.zst"
+          (cd out && sha256sum -- * | tee SHA256SUMS && ls -lh)
+          df -h "$WORK"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Check the program
+        run: freebsd/check-binary.py "$WORK/stage/usr/local/bin/Telegram" "$WORK/sysroot" libwebkitgtk-6.0.so
+
+  publish:
+    needs: [check, build]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PKGVERSION: ${{ needs.check.outputs.pkgversion }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          cat > notes.md <<EOF
+          Unofficial FreeBSD 15 amd64 package of [Telegram Desktop $VERSION](https://github.com/telegramdesktop/tdesktop/releases/tag/v$VERSION). It is not made or supported by Telegram.
+
+          \`\`\`sh
+          pkg install ./telegram-desktop-$PKGVERSION.pkg
+          \`\`\`
+
+          It needs FreeBSD 15.1 or newer and the \`latest\` package repository: [how to set that up](https://github.com/$GITHUB_REPOSITORY/blob/dev/freebsd/README.md#install).
+
+          Interactive widgets in messages, automatic updates and crash reports are off. The package was compiled automatically from Telegram's own source with the FreeBSD port in this repository, and has not been run on FreeBSD before publishing. The source archive holds the exact source, under GPL-3.0 with the OpenSSL exception.
+          EOF
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Telegram Desktop $PKGVERSION for FreeBSD 15" --notes-file notes.md out/*

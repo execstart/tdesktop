@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **This is an unofficial fork that only builds a FreeBSD 15 package of Telegram Desktop.** It is not made or supported by Telegram. See [freebsd/README.md](freebsd/README.md) for the package, how it is built and what is changed.
+>
+> Telegram Desktop itself is made at [telegramdesktop/tdesktop](https://github.com/telegramdesktop/tdesktop), where the official downloads for other systems are. Its own README follows.
+
 # [Telegram Desktop][telegram_desktop] – Official Messenger
 
 This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.

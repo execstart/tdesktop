@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+# g-ir-scanner compiles and runs a program with the library it scans: give it a Linux build of it.
+import os, subprocess, sys, tempfile
+
+args = sys.argv[1:]
+env = {k: v for k, v in os.environ.items() if not k.startswith(("PKG_CONFIG", "CC", "CXX", "CFLAGS", "LDFLAGS"))}
+with tempfile.TemporaryDirectory() as tmp:
+    flags = subprocess.check_output(["pkg-config", "--cflags", "gio-2.0", "gio-unix-2.0"], env=env, text=True).split()
+    objects = []
+    for part in args:
+        for source in part.split(";"):
+            if source.endswith(".c"):
+                objects.append(f"{tmp}/{len(objects)}.o")
+                subprocess.check_call(["gcc", "-fPIC", "-c", source, "-o", objects[-1]] + flags, env=env)
+    library = f"{tmp}/libscan.a"
+    subprocess.check_call(["ar", "rcs", library] + objects, env=env)
+    args = [library if i and args[i - 1] == "-l" else a for i, a in enumerate(args)]
+    # Ubuntu builds the scanner's module for its own Python only.
+    python = os.environ.get("GIR_PYTHON", "/usr/bin/python3")
+    sys.exit(subprocess.call([python, "/usr/bin/g-ir-scanner", *args, "--pkg=gio-unix-2.0"], env=env))

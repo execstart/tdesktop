@@ -1,0 +1,95 @@
+diff --git a/cmake/external.cmake b/cmake/external.cmake
+index 55e9aca..c47f3d7 100644
+--- a/cmake/external.cmake
++++ b/cmake/external.cmake
+@@ -107,12 +107,25 @@ function(link_libabsl target_name)
+     endif()
+     if (TG_OWT_PACKAGED_BUILD)
+         find_package(absl)
+-        # ABSL_REFACTOR_INLINE, used by rtc_base/ssl_fingerprint.h, is in 20260107 and later.
+-        if (absl_FOUND AND (NOT absl_VERSION OR absl_VERSION VERSION_LESS 20260107))
++        # Older versions only lack annotations that change no code: defined as nothing below.
++        if (absl_FOUND AND (NOT absl_VERSION OR absl_VERSION VERSION_LESS 20250127))
+             set(absl_FOUND 0)
+         endif()
+         set(absl_FOUND ${absl_FOUND} PARENT_SCOPE)
+         set(absl_VERSION ${absl_VERSION} PARENT_SCOPE)
++        if (absl_FOUND AND absl_VERSION VERSION_LESS 20260107)
++            if (scope STREQUAL "PRIVATE")
++                set(annotations_scope PUBLIC)
++            else()
++                set(annotations_scope ${scope})
++            endif()
++            target_compile_definitions(${target_name} ${annotations_scope}
++                absl_nonnull=
++                absl_nullable=
++                absl_nullability_unknown=
++                ABSL_REFACTOR_INLINE=
++            )
++        endif()
+         if (absl_FOUND)
+             target_link_libraries(${target_name}
+             ${scope}
+diff --git a/src/modules/desktop_capture/linux/wayland/egl_dmabuf.cc b/src/modules/desktop_capture/linux/wayland/egl_dmabuf.cc
+index 83de406..5c8ea5a 100644
+--- a/src/modules/desktop_capture/linux/wayland/egl_dmabuf.cc
++++ b/src/modules/desktop_capture/linux/wayland/egl_dmabuf.cc
+@@ -21,7 +21,9 @@
+ #include <libdrm/drm_fourcc.h>
+ #include <spa/param/video/raw.h>
+ #include <sys/stat.h>
++#ifdef __linux__
+ #include <sys/sysmacros.h>
++#endif
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <xf86drm.h>
+diff --git a/src/modules/portal/pipewire_utils.h b/src/modules/portal/pipewire_utils.h
+index 6286ee3..213b828 100644
+--- a/src/modules/portal/pipewire_utils.h
++++ b/src/modules/portal/pipewire_utils.h
+@@ -11,7 +11,11 @@
+ #ifndef MODULES_PORTAL_PIPEWIRE_UTILS_H_
+ #define MODULES_PORTAL_PIPEWIRE_UTILS_H_
+ 
++#ifdef __linux__
+ #include <asm-generic/ioctl.h>
++#else
++#include <sys/ioccom.h>
++#endif
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ 
+diff --git a/src/modules/video_coding/codecs/vp9/vp9_frame_buffer_pool.cc b/src/modules/video_coding/codecs/vp9/vp9_frame_buffer_pool.cc
+index 078feeb..8a70e69 100644
+--- a/src/modules/video_coding/codecs/vp9/vp9_frame_buffer_pool.cc
++++ b/src/modules/video_coding/codecs/vp9/vp9_frame_buffer_pool.cc
+@@ -13,6 +13,7 @@
+ 
+ #include "modules/video_coding/codecs/vp9/vp9_frame_buffer_pool.h"
+ 
++#include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
+ #include <span>
+@@ -42,7 +43,7 @@ void Vp9FrameBufferPool::Vp9FrameBuffer::SetSize(size_t size) {
+   data_.SetSize(size);
+   // libvpx requires the frame buffer callback to zero the memory it hands out.
+   if (size > old_size) {
+-    absl::c_fill(std::span(data_).subspan(old_size), 0);
++    std::ranges::fill(std::span(data_).subspan(old_size), 0);
+   }
+ }
+ 
+diff --git a/src/net/dcsctp/packet/crc32c.cc b/src/net/dcsctp/packet/crc32c.cc
+index c32e28b..82b3dcf 100644
+--- a/src/net/dcsctp/packet/crc32c.cc
++++ b/src/net/dcsctp/packet/crc32c.cc
+@@ -21,6 +21,6 @@ namespace dcsctp {
+ uint32_t GenerateCrc32C(std::span<const uint8_t> data) {
+   absl::crc32c_t crc32 = absl::ComputeCrc32c(absl::string_view(
+       reinterpret_cast<const char*>(data.data()), data.size()));
+-  return absl::byteswap(static_cast<uint32_t>(crc32));
++  return __builtin_bswap32(static_cast<uint32_t>(crc32));
+ }
+ }  // namespace dcsctp

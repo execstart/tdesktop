@@ -1,0 +1,12 @@
+# FreeBSD packages needed only while compiling, one per line.
+boost-libs
+microsoft-gsl
+plasma-wayland-protocols
+pulseaudio
+range-v3
+tl-expected
+toomanycooks
+v4l_compat
+vulkan-headers
+wayland-protocols
+xorgproto
